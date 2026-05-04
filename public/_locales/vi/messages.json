@@ -1,0 +1,10 @@
+{
+  "extensionDescription": {
+    "description": "Mô tả của tiện ích.",
+    "message": "Tiện ích cho Facebook và Instagram."
+  },
+  "extensionName": {
+    "description": "Tên của tiện ích.",
+    "message": "Kiri"
+  }
+}

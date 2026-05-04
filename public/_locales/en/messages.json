@@ -1,0 +1,10 @@
+{
+  "extensionDescription": {
+    "description": "Description of the extension.",
+    "message": "Utility for Facebook and Instagram."
+  },
+  "extensionName": {
+    "description": "Name of the extension.",
+    "message": "Kiri"
+  }
+}
