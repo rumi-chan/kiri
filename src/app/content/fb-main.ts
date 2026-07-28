@@ -275,24 +275,28 @@ const patchMAWModules = (defineArgs: unknown[]) => {
   }
 };
 
-const functionOverrideWrappers: Record<string, FunctionFactoryWrapper> = {
-  LSOptimisticMarkThreadReadV2: (originalFunction) =>
-    applyArgsWrapper(
-      originalFunction,
-      function blockSeenWrapper(original, args) {
-        if (getConfig().blockSeen) {
-          const finalArg = args[args.length - 1];
+const blockSeenFunctionWrapper: FunctionFactoryWrapper = (originalFunction) =>
+  applyArgsWrapper(
+    originalFunction,
+    function blockSeenWrapper(original, args) {
+      if (getConfig().blockSeen) {
+        const finalArg = args[args.length - 1];
 
-          if (isRecord(finalArg) && typeof finalArg.resolve === "function") {
-            return finalArg.resolve([]);
-          }
-
-          return undefined;
+        if (isRecord(finalArg) && typeof finalArg.resolve === "function") {
+          return finalArg.resolve([]);
         }
 
-        return original.apply(this, args);
-      },
-    ),
+        return undefined;
+      }
+
+      return original.apply(this, args);
+    },
+  );
+
+const functionOverrideWrappers: Record<string, FunctionFactoryWrapper> = {
+  LSMarkBumpedThreadsSeen: blockSeenFunctionWrapper,
+  LSMarkFolderSeen: blockSeenFunctionWrapper,
+  LSOptimisticMarkThreadReadV2: blockSeenFunctionWrapper,
   LSSendTypingIndicator: (originalFunction) =>
     applyArgsWrapper(
       originalFunction,
