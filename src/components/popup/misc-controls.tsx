@@ -1,4 +1,4 @@
-import { Download, Puzzle, SmilePlus } from "lucide-react";
+import { Download, MessageSquareText, Puzzle, SmilePlus } from "lucide-react";
 import { Suspense, lazy, memo, useCallback, useState } from "react";
 
 import {
@@ -128,6 +128,43 @@ export const MiscControls = memo(() => {
 
       {isFacebook && (
         <>
+          <Separator className="bg-border/60" />
+          <div className="flex items-center gap-3 py-2">
+            <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
+              <MessageSquareText className="size-[18px]" strokeWidth={1.8} />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <label
+                htmlFor="switch-keep-unsent-messages"
+                className="text-[13px] font-medium text-foreground"
+              >
+                {t("keepUnsentMessages")}
+              </label>
+              <span
+                id="keep-unsent-description"
+                className="text-[11px] leading-relaxed text-muted-foreground"
+              >
+                {t("keepUnsentMessagesDescription")}
+              </span>
+            </div>
+            <Switch
+              id="switch-keep-unsent-messages"
+              aria-describedby="keep-unsent-description"
+              checked={facebookSettings.keepUnsentMessages}
+              onCheckedChange={(checked) =>
+                setFacebookSettings({
+                  ...facebookSettings,
+                  keepUnsentMessages: checked,
+                  unsentMessageEpoch: checked
+                    ? facebookSettings.unsentMessageEpoch
+                    : Math.max(
+                        Date.now(),
+                        facebookSettings.unsentMessageEpoch + 1,
+                      ),
+                })
+              }
+            />
+          </div>
           <Separator className="bg-border/60" />
 
           <div className="flex items-center gap-3 py-2">

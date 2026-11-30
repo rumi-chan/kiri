@@ -5,6 +5,10 @@ import {
   InstagramBridgeEvent,
 } from "~/app/content/bridge-events";
 import { isDownloadableVideoUrl } from "~/lib/downloads";
+import {
+  unsentMessageResultSchema,
+  unsentPageRequestSchema,
+} from "~/lib/facebook-unsent-messages";
 
 const reactionSchema = z.string().trim().min(1);
 const downloadableVideoUrlSchema = z
@@ -18,6 +22,7 @@ export const facebookPageConfigSchema = z.object({
   blockSeenStory: z.boolean(),
   downloadVideos: z.boolean(),
   showStoryReactions: z.boolean(),
+  keepUnsentMessages: z.boolean().default(false),
 });
 
 export const instagramPageConfigSchema = z.object({
@@ -39,6 +44,16 @@ export const storyReactionSuccessPayloadSchema = z.object({
 export const facebookSetConfigMessageSchema = z.object({
   type: z.literal(FacebookBridgeEvent.SET_CONFIG),
   payload: facebookPageConfigSchema,
+});
+
+export const facebookUnsentRequestMessageSchema = z.object({
+  type: z.literal(FacebookBridgeEvent.UNSENT_REQUEST),
+  payload: unsentPageRequestSchema,
+});
+
+export const facebookUnsentCacheChangedMessageSchema = z.object({
+  type: z.literal(FacebookBridgeEvent.UNSENT_CACHE_CHANGED),
+  payload: unsentMessageResultSchema.pick({ accountId: true }),
 });
 
 export const facebookDownloadVideoMessageSchema = z.object({

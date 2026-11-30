@@ -1,4 +1,5 @@
 import { FacebookBridgeEvent } from "./bridge-events";
+import { createFacebookUnsentHooks } from "./fb-unsent";
 import {
   type AnyFunction,
   type FunctionFactoryWrapper,
@@ -21,6 +22,7 @@ interface KiriFacebookConfig {
   blockSeenStory: boolean;
   downloadVideos: boolean;
   showStoryReactions: boolean;
+  keepUnsentMessages: boolean;
   uid?: string;
 }
 
@@ -32,6 +34,7 @@ declare global {
 }
 
 const DEFAULT_REACTIONS = ["😭", "😼", "🤍", "🥵", "💩"];
+let unsentHooks: ReturnType<typeof createFacebookUnsentHooks> | undefined;
 
 const DEFAULT_CONFIG: KiriFacebookConfig = {
   reactions: DEFAULT_REACTIONS,
@@ -40,6 +43,7 @@ const DEFAULT_CONFIG: KiriFacebookConfig = {
   blockSeenStory: true,
   downloadVideos: true,
   showStoryReactions: true,
+  keepUnsentMessages: false,
 };
 
 const normalizeReactions = (value: unknown, fallback: string[]) => {
@@ -106,8 +110,13 @@ const mergeConfig = (payload: unknown) => {
       typeof payload.showStoryReactions === "boolean"
         ? payload.showStoryReactions
         : currentConfig.showStoryReactions,
+    keepUnsentMessages:
+      typeof payload.keepUnsentMessages === "boolean"
+        ? payload.keepUnsentMessages
+        : currentConfig.keepUnsentMessages,
     uid: typeof payload.uid === "string" ? payload.uid : currentConfig.uid,
   };
+  unsentHooks?.refresh();
 };
 
 const handleConfigMessage = (event: MessageEvent) => {
@@ -276,22 +285,19 @@ const patchMAWModules = (defineArgs: unknown[]) => {
 };
 
 const blockSeenFunctionWrapper: FunctionFactoryWrapper = (originalFunction) =>
-  applyArgsWrapper(
-    originalFunction,
-    function blockSeenWrapper(original, args) {
-      if (getConfig().blockSeen) {
-        const finalArg = args[args.length - 1];
+  applyArgsWrapper(originalFunction, function blockSeenWrapper(original, args) {
+    if (getConfig().blockSeen) {
+      const finalArg = args[args.length - 1];
 
-        if (isRecord(finalArg) && typeof finalArg.resolve === "function") {
-          return finalArg.resolve([]);
-        }
-
-        return undefined;
+      if (isRecord(finalArg) && typeof finalArg.resolve === "function") {
+        return finalArg.resolve([]);
       }
 
-      return original.apply(this, args);
-    },
-  );
+      return undefined;
+    }
+
+    return original.apply(this, args);
+  });
 
 const functionOverrideWrappers: Record<string, FunctionFactoryWrapper> = {
   LSMarkBumpedThreadsSeen: blockSeenFunctionWrapper,
@@ -596,11 +602,13 @@ export const startFacebookMainWorld = () => {
 
   window.__kiriMainInstalled = true;
   getConfig();
+  unsentHooks = createFacebookUnsentHooks(() => getConfig().keepUnsentMessages);
   window.addEventListener("message", handleConfigMessage);
   installDefineHijack({
     applyPrivacyHooks: (defineArgs) => {
       applyPrivacyHooksCore(defineArgs, functionOverrideWrappers);
       patchMAWModules(defineArgs);
+      unsentHooks?.patchModules(defineArgs);
     },
     injectUiFeatures,
   });

@@ -16,6 +16,8 @@ export interface PrivacySettings {
 }
 
 export interface FacebookSettings extends PrivacySettings {
+  keepUnsentMessages: boolean;
+  unsentMessageEpoch: number;
   showStoryReactions: boolean;
   customStoryReactions: string[];
 }

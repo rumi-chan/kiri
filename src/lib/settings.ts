@@ -15,6 +15,8 @@ export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
 
 export const DEFAULT_FACEBOOK_SETTINGS: FacebookSettings = {
   ...DEFAULT_PRIVACY_SETTINGS,
+  keepUnsentMessages: false,
+  unsentMessageEpoch: 0,
   showStoryReactions: true,
   customStoryReactions: DEFAULT_STORY_REACTIONS,
 };
@@ -57,6 +59,16 @@ export const normalizeFacebookSettings = (
 
   return {
     ...normalizePrivacySettings(settings),
+    keepUnsentMessages:
+      typeof settings?.keepUnsentMessages === "boolean"
+        ? settings.keepUnsentMessages
+        : DEFAULT_FACEBOOK_SETTINGS.keepUnsentMessages,
+    unsentMessageEpoch:
+      typeof settings?.unsentMessageEpoch === "number" &&
+      Number.isSafeInteger(settings.unsentMessageEpoch) &&
+      settings.unsentMessageEpoch >= 0
+        ? settings.unsentMessageEpoch
+        : 0,
     showStoryReactions:
       typeof settings?.showStoryReactions === "boolean"
         ? settings.showStoryReactions

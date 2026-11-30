@@ -19,12 +19,17 @@ export type ReactMethodPatch = (
 ) => unknown;
 
 export interface MetaReact {
+  Fragment: unknown;
   createElement: (
     type: unknown,
     props?: Record<string, unknown> | null,
     ...children: unknown[]
   ) => unknown;
-  useState: <T>(initialValue: T) => [T, (value: T) => void];
+  useState: <T>(initialValue: T | (() => T)) => [T, (value: T) => void];
+  useEffect: (
+    effect: () => undefined | (() => void),
+    dependencies: unknown[],
+  ) => void;
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => {

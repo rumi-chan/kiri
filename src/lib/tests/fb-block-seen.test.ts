@@ -15,11 +15,7 @@ describe.each(BLOCK_SEEN_MODULES)("%s", (moduleName) => {
   it("blocks the stored procedure only while Block Seen is enabled", async () => {
     const originalProcedure = vi.fn(() => "original result");
     const fakeDefine = vi.fn(
-      (
-        _moduleName: unknown,
-        _dependencies: unknown,
-        factory: unknown,
-      ) => {
+      (_moduleName: unknown, _dependencies: unknown, factory: unknown) => {
         if (typeof factory !== "function") return undefined;
 
         const module = { exports: undefined as unknown };
@@ -42,6 +38,7 @@ describe.each(BLOCK_SEEN_MODULES)("%s", (moduleName) => {
     };
 
     vi.stubGlobal("window", fakeWindow);
+    vi.stubGlobal("document", { cookie: "c_user=1" });
     startFacebookMainWorld();
 
     const installedProcedure = window.__d?.(
@@ -74,9 +71,9 @@ describe.each(BLOCK_SEEN_MODULES)("%s", (moduleName) => {
     fakeWindow.__kiriConfig.blockSeen = false;
     const procedureContext = {};
 
-    expect(installedProcedure.call(procedureContext, "thread-key", runtime)).toBe(
-      "original result",
-    );
+    expect(
+      installedProcedure.call(procedureContext, "thread-key", runtime),
+    ).toBe("original result");
     expect(originalProcedure).toHaveBeenCalledWith("thread-key", runtime);
     expect(originalProcedure.mock.contexts[0]).toBe(procedureContext);
   });
