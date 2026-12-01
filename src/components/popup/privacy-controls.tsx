@@ -31,7 +31,7 @@ const PrivacyToggle = memo<PrivacyToggleProps>(
   }) => {
     return (
       <>
-        <div className="flex items-center gap-3 py-2">
+        <div className="flex items-center gap-3 py-1.5">
           <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
             {icon}
           </div>
@@ -84,7 +84,7 @@ export const PrivacyControls = memo(() => {
   return (
     <div
       id="privacy-controls"
-      className="glass-card shadow-ambient flex w-full flex-col px-4 py-3"
+      className="glass-card shadow-ambient flex w-full flex-col px-4 py-2"
     >
       {/* Section Header */}
       <div className="mb-1 flex items-center gap-2">

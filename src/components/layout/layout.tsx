@@ -31,13 +31,8 @@ const LayoutContent = ({
   className,
 }: { readonly children: React.ReactNode; readonly className?: string }) => {
   return (
-    <div className="flex h-fit w-full min-w-[26.5rem] flex-col items-center justify-start overflow-hidden bg-background font-sans text-base text-foreground">
-      <div
-        className={cn(
-          "flex w-full max-w-[26.5rem] flex-col gap-4 p-4",
-          className,
-        )}
-      >
+    <div className="flex max-h-[600px] w-[26.5rem] max-w-full flex-col overflow-hidden bg-background font-sans text-base text-foreground">
+      <div className={cn("flex min-h-0 w-full flex-col gap-3 p-3", className)}>
         <Header />
         {children}
       </div>

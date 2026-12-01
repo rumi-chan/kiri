@@ -27,7 +27,7 @@ export const PlatformTabs = memo(
     return (
       <div
         id="platform-tabs"
-        className="glass-card shadow-ambient w-full !rounded-full p-1"
+        className="glass-card shadow-ambient w-full shrink-0 !rounded-full p-1"
       >
         <TabsList
           className="flex w-full !rounded-full bg-transparent p-0"

@@ -105,6 +105,11 @@
 }
 
 @layer base {
+  html {
+    width: 26.5rem;
+    overflow-x: hidden;
+  }
+
   * {
     @apply border-border;
   }

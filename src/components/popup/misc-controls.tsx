@@ -92,7 +92,7 @@ export const MiscControls = memo(() => {
   return (
     <div
       id="misc-controls"
-      className="glass-card shadow-ambient flex w-full flex-col px-4 py-3"
+      className="glass-card shadow-ambient flex w-full flex-col px-4 py-2"
     >
       <div className="mb-1 flex items-center gap-2">
         <Puzzle className="size-[18px] text-primary" strokeWidth={2} />
@@ -101,7 +101,7 @@ export const MiscControls = memo(() => {
         </h2>
       </div>
 
-      <div className="flex items-center gap-3 py-2">
+      <div className="flex items-center gap-3 py-1.5">
         <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
           <Download className="size-[18px]" strokeWidth={1.8} />
         </div>
@@ -129,7 +129,7 @@ export const MiscControls = memo(() => {
       {isFacebook && (
         <>
           <Separator className="bg-border/60" />
-          <div className="flex items-center gap-3 py-2">
+          <div className="flex items-center gap-3 py-1.5">
             <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
               <MessageSquareText className="size-[18px]" strokeWidth={1.8} />
             </div>
@@ -167,7 +167,7 @@ export const MiscControls = memo(() => {
           </div>
           <Separator className="bg-border/60" />
 
-          <div className="flex items-center gap-3 py-2">
+          <div className="flex items-center gap-3 py-1.5">
             <div className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
               <SmilePlus className="size-[18px]" strokeWidth={1.8} />
             </div>
