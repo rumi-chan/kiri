@@ -20,7 +20,7 @@ const messages = {
     miscellaneous: "Miscellaneous",
     keepUnsentMessages: "Keep Unsent Messages",
     keepUnsentMessagesDescription:
-      "Save 200 received E2EE texts locally. Previews expire after 7 days; expired data is cleared on use. Turning off clears history.",
+      "View unsent messages for 7 days. Turning this off deletes local copies.",
     downloadVideos: "Video Downloader",
     downloadVideosDescription: "Add a quick download button to videos.",
   },
@@ -40,7 +40,7 @@ const messages = {
     miscellaneous: "Khác",
     keepUnsentMessages: "Xem tin nhắn đã gỡ",
     keepUnsentMessagesDescription:
-      "Lưu 200 tin text E2EE đã nhận trên máy. Chỉ hiện trong 7 ngày; dọn dữ liệu hết hạn khi dùng. Tắt để xóa bản lưu.",
+      "Xem lại tin nhắn đã gỡ trong 7 ngày. Tắt để xóa bản lưu trên máy.",
     downloadVideos: "Tải video",
     downloadVideosDescription: "Thêm nút tải xuống nhanh vào video.",
   },

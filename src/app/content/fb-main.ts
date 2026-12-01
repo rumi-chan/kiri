@@ -23,6 +23,7 @@ interface KiriFacebookConfig {
   downloadVideos: boolean;
   showStoryReactions: boolean;
   keepUnsentMessages: boolean;
+  unsentMessageEpoch: number;
   uid?: string;
 }
 
@@ -44,6 +45,7 @@ const DEFAULT_CONFIG: KiriFacebookConfig = {
   downloadVideos: true,
   showStoryReactions: true,
   keepUnsentMessages: false,
+  unsentMessageEpoch: 0,
 };
 
 const normalizeReactions = (value: unknown, fallback: string[]) => {
@@ -114,6 +116,12 @@ const mergeConfig = (payload: unknown) => {
       typeof payload.keepUnsentMessages === "boolean"
         ? payload.keepUnsentMessages
         : currentConfig.keepUnsentMessages,
+    unsentMessageEpoch:
+      typeof payload.unsentMessageEpoch === "number" &&
+      Number.isSafeInteger(payload.unsentMessageEpoch) &&
+      payload.unsentMessageEpoch >= 0
+        ? payload.unsentMessageEpoch
+        : currentConfig.unsentMessageEpoch,
     uid: typeof payload.uid === "string" ? payload.uid : currentConfig.uid,
   };
   unsentHooks?.refresh();
@@ -602,7 +610,10 @@ export const startFacebookMainWorld = () => {
 
   window.__kiriMainInstalled = true;
   getConfig();
-  unsentHooks = createFacebookUnsentHooks(() => getConfig().keepUnsentMessages);
+  unsentHooks = createFacebookUnsentHooks(
+    () => getConfig().keepUnsentMessages,
+    () => getConfig().unsentMessageEpoch,
+  );
   window.addEventListener("message", handleConfigMessage);
   installDefineHijack({
     applyPrivacyHooks: (defineArgs) => {

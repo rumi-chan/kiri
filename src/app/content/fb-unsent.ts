@@ -1,4 +1,9 @@
 import {
+  type UnsentMedia,
+  decodeUnsentMedia,
+  getUnsentMediaTag,
+} from "~/lib/facebook-unsent-media";
+import {
   UNSENT_MESSAGE_LIMIT,
   UNSENT_MESSAGE_MAX_AGE,
   type UnsentMessageRequest,
@@ -11,6 +16,11 @@ import {
 } from "~/lib/facebook-unsent-messages";
 import { facebookUnsentCacheChangedMessageSchema } from "./bridge-contracts";
 import { FacebookBridgeEvent } from "./bridge-events";
+import {
+  type UnsentDeleteCandidate,
+  createUnsentDeleteCapture,
+} from "./fb-unsent-delete";
+import { readUnsentDeletedMedia } from "./fb-unsent-media-read";
 import {
   type AnyFunction,
   applyArgsWrapper,
@@ -29,28 +39,51 @@ type Preview = UnsentMessageResult["message"];
 declare global {
   interface Window {
     __kiriUnsentBridge?: {
-      takeCapture: (captureId: string) => UnsentMessageRequest | null;
+      takeCapture: (captureId: string) => Promise<UnsentMessageRequest | null>;
       deliver: (value: unknown) => void;
-      resolveRevoke: (value: unknown) => Promise<UnsentMessageRequest | null>;
     };
   }
 }
 
-export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
+export const createFacebookUnsentHooks = (
+  isEnabled: () => boolean,
+  getEpoch: () => number = () => 0,
+) => {
   const documentAccountId = getFacebookAccountId(document.cookie);
   let accountChanged = false;
   const previews = new Map<string, Preview>();
   const captures = new Map<
     string,
-    { request: UnsentMessageRequest; expiresAt: number }
+    { get: () => Promise<UnsentMessageRequest | null>; expiresAt: number }
   >();
   const pending = new Map<string, string>();
   const listeners = new Set<(reload: boolean) => void>();
+  let accountTimer: number | undefined;
+  let captureTimer: number | undefined;
+  const pruneCaptures = () => {
+    if (captureTimer !== undefined) window.clearTimeout(captureTimer);
+    captureTimer = undefined;
+    for (const [id, entry] of captures)
+      if (entry.expiresAt <= Date.now()) captures.delete(id);
+    const expiry = Math.min(
+      ...[...captures.values()].map((entry) => entry.expiresAt),
+    );
+    if (Number.isFinite(expiry))
+      captureTimer = window.setTimeout(
+        pruneCaptures,
+        Math.max(1, expiry - Date.now()),
+      );
+  };
   const keyOf = (identity: MessageIdentity) =>
     `${identity.accountId}\0${identity.threadJid}\0${identity.messageId}`;
   const isCurrent = (accountId: string) => {
-    if (getFacebookAccountId(document.cookie) !== documentAccountId)
+    if (
+      !accountChanged &&
+      getFacebookAccountId(document.cookie) !== documentAccountId
+    ) {
       accountChanged = true;
+      queueMicrotask(refresh);
+    }
     return !accountChanged && isEnabled() && accountId === documentAccountId;
   };
   const notify = (reload: boolean) => {
@@ -58,7 +91,11 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
   };
   const refresh = () => {
     previews.clear();
-    if (!isEnabled()) captures.clear();
+    if (!isEnabled() || accountChanged) {
+      captures.clear();
+      pruneCaptures();
+      deleteCapture.clear();
+    }
     pending.clear();
     notify(true);
   };
@@ -72,6 +109,56 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
       );
     }
   };
+  const publishCapture = (candidate: UnsentDeleteCandidate) => {
+    if (!isCurrent(candidate.accountId)) return;
+    pruneCaptures();
+    const captureId = crypto.randomUUID();
+    captures.set(captureId, {
+      get: async () => {
+        const current = () =>
+          isCurrent(candidate.accountId) && candidate.epoch === getEpoch();
+        if (!current()) return null;
+        const media = candidate.media
+          ? await readUnsentDeletedMedia(candidate.media, current)
+          : undefined;
+        if (!current()) return null;
+        const request = unsentMessageRequestSchema.safeParse({
+          kind: "record",
+          accountId: candidate.accountId,
+          epoch: candidate.epoch,
+          threadJid: candidate.threadJid,
+          messageId: candidate.messageId,
+          tombstoneId: candidate.tombstoneId,
+          text: candidate.text,
+          media,
+        });
+        return request.success ? request.data : null;
+      },
+      expiresAt: Date.now() + 60_000,
+    });
+    while (captures.size > UNSENT_MESSAGE_LIMIT) {
+      const id = captures.keys().next().value;
+      if (id === undefined) break;
+      captures.delete(id);
+    }
+    pruneCaptures();
+    publish({
+      kind: "record",
+      accountId: candidate.accountId,
+      threadJid: candidate.threadJid,
+      messageId: candidate.messageId,
+      tombstoneId: candidate.tombstoneId,
+      ...(candidate.media ? { mediaExpected: true as const } : {}),
+      captureId,
+    });
+  };
+  const deleteCapture = createUnsentDeleteCapture(
+    () =>
+      documentAccountId && isCurrent(documentAccountId)
+        ? { accountId: documentAccountId, epoch: getEpoch() }
+        : null,
+    publishCapture,
+  );
   const requestLookup = (identity: MessageIdentity) => {
     if (!isCurrent(identity.accountId)) return;
     const requestId = crypto.randomUUID();
@@ -88,14 +175,10 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
       requestId,
     });
   };
-  const takeCapture = (captureId: string) => {
+  const takeCapture = async (captureId: string) => {
     const captured = captures.get(captureId);
     captures.delete(captureId);
-    return captured &&
-      captured.expiresAt > Date.now() &&
-      isCurrent(captured.request.accountId)
-      ? captured.request
-      : null;
+    return captured && captured.expiresAt > Date.now() ? captured.get() : null;
   };
   const deliver = (value: unknown) => {
     const parsed = unsentMessageDeliverySchema.safeParse(value);
@@ -115,7 +198,6 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
     value: Object.freeze({
       takeCapture,
       deliver,
-      resolveRevoke: (value: unknown) => resolveRevoke(value),
     }),
     configurable: false,
     writable: false,
@@ -141,6 +223,63 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
       return;
     }
   });
+  const checkAccount = () => {
+    isCurrent(documentAccountId ?? "");
+  };
+  window.addEventListener("focus", checkAccount);
+  document.addEventListener?.("visibilitychange", checkAccount);
+
+  const RetainedMedia = ({ media }: { media: UnsentMedia }) => {
+    const React = getReactModule();
+    if (!React) return null;
+    const [url, setUrl] = React.useState<string | undefined>(undefined);
+    const tag = getUnsentMediaTag(media.mime);
+    React.useEffect(() => {
+      let objectUrl: string | undefined;
+      try {
+        const blob = decodeUnsentMedia(media);
+        objectUrl = URL.createObjectURL(
+          tag === "a"
+            ? new Blob([blob], { type: "application/octet-stream" })
+            : blob,
+        );
+        setUrl(objectUrl);
+      } catch {
+        setUrl(undefined);
+      }
+      return () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }, [media.id, media.dataUrl]);
+    return React.createElement(
+      tag,
+      {
+        "data-kiri-unsent-media": "",
+        ...(tag === "a"
+          ? { href: url, download: media.name }
+          : {
+              src: url,
+              ...(tag === "img"
+                ? { alt: media.name }
+                : {
+                    controls: true,
+                    preload: "none",
+                    "aria-label": media.name,
+                  }),
+            }),
+        style: {
+          display: "block",
+          fontStyle: "normal",
+          maxWidth: "100%",
+          width: tag === "img" || tag === "video" ? "240px" : undefined,
+          maxHeight: "320px",
+          objectFit: "contain",
+          marginTop: "4px",
+        },
+      },
+      ...(tag === "a" ? [media.name] : []),
+    );
+  };
 
   const RetainedText = (identity: MessageIdentity & { label: unknown }) => {
     const React = getReactModule();
@@ -153,9 +292,14 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
         if (reload) requestLookup(identity);
       };
       listeners.add(update);
+      accountTimer ??= window.setInterval(checkAccount, 1000);
       update(true);
       return () => {
         listeners.delete(update);
+        if (listeners.size === 0) {
+          window.clearInterval(accountTimer);
+          accountTimer = undefined;
+        }
       };
     }, [key]);
     React.useEffect(() => {
@@ -186,67 +330,34 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
           },
         },
         saved.text,
+        saved.media
+          ? React.createElement(RetainedMedia, {
+              media: saved.media,
+              key: saved.media.id,
+            })
+          : null,
       ),
     );
   };
 
   const capture = (args: unknown[], result: unknown) => {
     const input = args[0];
-    if (!isRecord(input) || !isRecord(result) || !isEnabled()) return result;
     if (
-      input.type_ !== "Text" ||
-      input.isAdminMessage === true ||
-      input.isAuthorMe === true ||
-      result.isUnsent === true ||
-      input.isExpiredMsg === true ||
-      input.isVisibilityPlaceholder === true ||
-      (typeof input.ephemeralDurationInSec === "number" &&
-        input.ephemeralDurationInSec > 0) ||
-      input.ephemeralExpirationTs != null ||
-      typeof input.chatJid !== "string" ||
-      typeof result.messageId !== "string" ||
-      typeof result.text !== "string"
-    )
-      return result;
-    const accountId = documentAccountId;
-    const vault = getRequire()?.("MAWVault");
-    if (
-      !accountId ||
-      !isCurrent(accountId) ||
-      !isRecord(vault) ||
-      !isFunction(vault.unvault)
-    )
-      return result;
-    const text = vault.unvault(result.text);
-    if (typeof text === "string") {
-      const parsed = unsentMessageRequestSchema.safeParse({
-        kind: "record",
-        accountId,
+      documentAccountId &&
+      isCurrent(documentAccountId) &&
+      isRecord(input) &&
+      isRecord(result) &&
+      input.type_ === "Revoked" &&
+      typeof input.chatJid === "string" &&
+      typeof result.messageId === "string"
+    ) {
+      void resolveRevoke({
+        accountId: documentAccountId,
         threadJid: input.chatJid,
         messageId: result.messageId,
-        text,
+      }).then((request) => {
+        if (request) deleteCapture.link(request);
       });
-      if (parsed.success && parsed.data.kind === "record") {
-        for (const [id, captured] of captures) {
-          if (captured.expiresAt <= Date.now()) captures.delete(id);
-        }
-        const captureId = crypto.randomUUID();
-        captures.set(captureId, {
-          request: parsed.data,
-          expiresAt: Date.now() + 30_000,
-        });
-        if (captures.size > UNSENT_MESSAGE_LIMIT) {
-          const oldest = captures.keys().next().value;
-          if (oldest !== undefined) captures.delete(oldest);
-        }
-        publish({
-          kind: "record",
-          accountId,
-          threadJid: input.chatJid,
-          messageId: result.messageId,
-          captureId,
-        });
-      }
     }
     return result;
   };
@@ -304,17 +415,12 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
 
   const linkRevoke = (args: unknown[], result: unknown) => {
     const request = getRevokeRequest(args[0]);
-    if (request) publish(request);
+    if (request) deleteCapture.link(request);
     return result;
   };
 
-  const resolveRevoke = async (value: unknown) => {
-    const parsed = unsentPageRequestSchema.safeParse(value);
-    if (!parsed.success || parsed.data.kind !== "lookup") return null;
-    const identity = parsed.data;
-    const isPending = () =>
-      isCurrent(identity.accountId) &&
-      pending.get(keyOf(identity)) === identity.requestId;
+  const resolveRevoke = async (identity: MessageIdentity) => {
+    const isPending = () => isCurrent(identity.accountId);
     if (!isPending()) return null;
     try {
       const ids = getRequire()?.("MpsToBridgeMessageId");
@@ -342,7 +448,7 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
       if (!isFunction(fromTopLevel)) return null;
       const loaded = await mps.loadMessage({
         config: { shouldFetchSupplementals: false, strategy: "local-first" },
-        debug: { purpose: "kiri-unsent-preview" },
+        debug: { purpose: "kiri-unsent-revoke" },
         messageId: id.messageId,
         threadId: id.threadId,
       });
@@ -402,11 +508,21 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
 
   const patches: Record<
     string,
-    { method: string; after: (args: unknown[], result: unknown) => unknown }
+    {
+      method: string;
+      before?: (
+        args: unknown[],
+      ) => Promise<((succeeded?: boolean) => void) | undefined>;
+      after?: (args: unknown[], result: unknown) => unknown;
+    }
   > = {
     MAWBridgeBuildMsg: {
       method: "buildNewAndUpdatedMessageSharedParams",
       after: capture,
+    },
+    MAWBridgeDeleteMessagesHandler: {
+      method: "call",
+      before: deleteCapture.beforeDelete,
     },
     MpsRevokeMessageToBridgeMsg: {
       method: "revokeMessageToBridgeMsg",
@@ -434,10 +550,31 @@ export const createFacebookUnsentHooks = (isEnabled: () => boolean) => {
           const wrapped = applyArgsWrapper(
             original,
             function (original, methodArgs) {
+              if (patch.before)
+                return Promise.resolve()
+                  .then(() => patch.before?.(methodArgs))
+                  .catch(() => undefined)
+                  .then(async (commit) => {
+                    let value: unknown;
+                    try {
+                      value = await original.apply(this, methodArgs);
+                    } catch (error) {
+                      try {
+                        commit?.(false);
+                      } catch {}
+                      throw error;
+                    }
+                    try {
+                      commit?.();
+                    } catch {
+                      /* Observer errors must not change native deletion. */
+                    }
+                    return value;
+                  });
               // Suspense/errors from the original must propagate without a second invocation.
               const value = original.apply(this, methodArgs);
               try {
-                return patch.after(methodArgs, value);
+                return patch.after ? patch.after(methodArgs, value) : value;
               } catch {
                 return value;
               }

@@ -73,6 +73,7 @@ const toFacebookPageConfig = (
     downloadVideos: normalizedSettings.downloadVideos,
     showStoryReactions: normalizedSettings.showStoryReactions,
     keepUnsentMessages: normalizedSettings.keepUnsentMessages,
+    unsentMessageEpoch: normalizedSettings.unsentMessageEpoch,
   };
 };
 

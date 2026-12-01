@@ -13,6 +13,7 @@ const record = {
   accountId: "1001",
   threadJid: "1002@msgr",
   messageId: "1002@msgr.original",
+  tombstoneId: "1002@msgr.tombstone",
   text: "hello\n<script>literal text</script>",
 };
 const revoke = {
@@ -30,7 +31,7 @@ const lookup = {
 };
 
 describe("unsent message cache", () => {
-  it("links a new tombstone ID without replacing the original text", () => {
+  it("stores text and tombstone together", () => {
     const saved = updateUnsentMessages([], record, now);
     expect(updateUnsentMessages(saved, revoke, now + 1)).toEqual([
       {
@@ -45,7 +46,7 @@ describe("unsent message cache", () => {
     ]);
   });
 
-  it("keeps the relation when revoke arrives before the recorded text", () => {
+  it("ignores standalone revoke without creating a placeholder", () => {
     const linked = updateUnsentMessages([], revoke, now);
     const saved = updateUnsentMessages(linked, record, now + 1);
     expect(saved[0]).toMatchObject({
@@ -54,7 +55,7 @@ describe("unsent message cache", () => {
     });
   });
 
-  it("does not mix accounts or threads and preserves the last text before revoke", () => {
+  it("does not mix accounts or threads and freezes the captured text", () => {
     let saved = updateUnsentMessages([], record, now);
     saved = updateUnsentMessages(saved, { ...record, text: "edited" }, now + 1);
     saved = updateUnsentMessages(saved, revoke, now + 2);
@@ -69,11 +70,11 @@ describe("unsent message cache", () => {
       now + 4,
     );
     expect(saved.find((message) => message.accountId === "1001")?.text).toBe(
-      "edited",
+      record.text,
     );
     expect(
       saved.find((message) => message.accountId === "1003")?.tombstoneId,
-    ).toBeUndefined();
+    ).toBe(record.tombstoneId);
     expect(
       unsentMessageRequestSchema.safeParse({
         ...revoke,
@@ -87,6 +88,7 @@ describe("unsent message cache", () => {
       accountId: "1001",
       threadJid: "1002@msgr",
       messageId: `1002@msgr.${index}`,
+      tombstoneId: `1002@msgr.deleted-${index}`,
       text: "saved",
       savedAt: now - 205 + index,
     }));

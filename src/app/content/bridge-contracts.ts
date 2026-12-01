@@ -23,6 +23,7 @@ export const facebookPageConfigSchema = z.object({
   downloadVideos: z.boolean(),
   showStoryReactions: z.boolean(),
   keepUnsentMessages: z.boolean().default(false),
+  unsentMessageEpoch: z.number().int().nonnegative().default(0),
 });
 
 export const instagramPageConfigSchema = z.object({

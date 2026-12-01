@@ -2,6 +2,7 @@ import { defineBackground } from "#imports";
 import { createFacebookUnsentHandler } from "./facebook-unsent";
 
 import { downloadVideoRequestSchema } from "~/app/content/bridge-contracts";
+import { createUnsentMediaStorage } from "~/lib/facebook-unsent-media";
 import { createUnsentMessageStore } from "~/lib/facebook-unsent-messages";
 import { onMessage } from "~/lib/messaging";
 import {
@@ -58,7 +59,10 @@ export default defineBackground({
     const messages = createUnsentMessageStore(
       getStorage(StorageKey.FACEBOOK_UNSENT_MESSAGES),
       async () => normalizeFacebookSettings(await settings.getValue()),
+      Date.now,
+      createUnsentMediaStorage(),
     );
+    void messages.prune().catch(() => undefined);
     settings.watch((value) => {
       if (!normalizeFacebookSettings(value).keepUnsentMessages) {
         void messages.clear().catch(() => undefined);

@@ -17,11 +17,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 const setup = () => {
   let enabled = true;
+  let epoch = 0;
   let value: unknown = [];
   const delivered: unknown[] = [];
+  const blobs = new Map<string, Blob>();
   const getSettings = async () => ({
     keepUnsentMessages: enabled,
-    unsentMessageEpoch: 0,
+    unsentMessageEpoch: epoch,
   });
   const store = createUnsentMessageStore(
     {
@@ -31,20 +33,29 @@ const setup = () => {
       },
     },
     getSettings,
+    Date.now,
+    {
+      get: async (id) => blobs.get(id),
+      put: async (id, blob) => {
+        blobs.set(id, blob);
+      },
+      retain: async (ids) => {
+        for (const id of blobs.keys()) if (!ids.includes(id)) blobs.delete(id);
+      },
+    },
   );
   vi.stubGlobal("window", {
     __kiriUnsentBridge: {
       takeCapture: (id: string) =>
         id === captureId
-          ? { ...identity, kind: "record", text: "private text" }
+          ? {
+              ...identity,
+              kind: "record",
+              tombstoneId: "1002@msgr.tombstone",
+              text: "private text",
+            }
           : null,
       deliver: (data: unknown) => delivered.push(data),
-      resolveRevoke: async () => ({
-        ...identity,
-        kind: "revoke",
-        messageId: "1002@msgr.tombstone",
-        originalMessageId: identity.messageId,
-      }),
     },
   });
   const execute = vi.fn(
@@ -59,6 +70,9 @@ const setup = () => {
     store,
     execute,
     delivered,
+    invalidate: () => {
+      epoch++;
+    },
     disable: () => {
       enabled = false;
     },
@@ -66,9 +80,76 @@ const setup = () => {
 };
 
 describe("private browser message transport", () => {
-  it("resolves a missing live-native mapping from the tombstone before looking up saved text", async () => {
+  it("preserves a caption when one tab lacks bytes and lets another tab fill media without replacing text", async () => {
+    const { handle, store, execute } = setup();
+    let reads = 0;
+    const media = {
+      id: captureId,
+      name: "test.txt",
+      mime: "text/plain",
+      size: 5,
+      dataUrl: "data:text/plain;base64,aGVsbG8=",
+    };
+    execute.mockImplementation(async () => [
+      {
+        result: {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          text: "caption",
+          ...(++reads === 1 ? {} : { media }),
+        },
+      },
+    ]);
+    const request = {
+      ...identity,
+      kind: "record",
+      tombstoneId: "1002@msgr.tombstone",
+      captureId,
+      mediaExpected: true,
+    };
+    const a = handle(request, sender);
+    const b = handle(request, { ...sender, tab: { id: 18 } });
+    expect(await a).toEqual({ ok: false });
+    expect(await b).toEqual({ ok: true });
+    expect(reads).toBe(2);
+    expect(await store.hasMessage({ ...identity, mediaExpected: true })).toBe(
+      true,
+    );
+    expect(
+      await store.handle({
+        ...identity,
+        kind: "lookup",
+        messageId: "1002@msgr.tombstone",
+      }),
+    ).toMatchObject({ ok: true, message: { text: "caption", media } });
+  });
+  it("rejects captures from before a disable/re-enable epoch change", async () => {
+    const { handle, invalidate } = setup();
+    invalidate();
+    expect(
+      await handle(
+        {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          captureId,
+        },
+        sender,
+      ),
+    ).toEqual({ ok: false });
+  });
+  it("looks up the tombstone mapping saved atomically with the capture", async () => {
     const { handle, delivered } = setup();
-    await handle({ ...identity, kind: "record", captureId }, sender);
+    await handle(
+      {
+        ...identity,
+        kind: "record",
+        tombstoneId: "1002@msgr.tombstone",
+        captureId,
+      },
+      sender,
+    );
     expect(
       await handle(
         {
@@ -89,7 +170,15 @@ describe("private browser message transport", () => {
   it("pulls captures and delivers previews through scripting while responses contain no text", async () => {
     const { handle, delivered, execute } = setup();
     expect(
-      await handle({ ...identity, kind: "record", captureId }, sender),
+      await handle(
+        {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          captureId,
+        },
+        sender,
+      ),
     ).toEqual({ ok: true });
     const tombstone = { ...identity, messageId: "1002@msgr.tombstone" };
     expect(
@@ -120,7 +209,15 @@ describe("private browser message transport", () => {
     const { handle, execute, disable } = setup();
     disable();
     expect(
-      await handle({ ...identity, kind: "record", captureId }, sender),
+      await handle(
+        {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          captureId,
+        },
+        sender,
+      ),
     ).toEqual({ ok: false });
     expect(execute).not.toHaveBeenCalled();
   });
@@ -128,11 +225,24 @@ describe("private browser message transport", () => {
   it("rejects arbitrary plaintext, wrong origins, wrong handles and mismatched identities", async () => {
     const { handle, delivered } = setup();
     expect(
-      await handle({ ...identity, kind: "record", text: "injected" }, sender),
+      await handle(
+        {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          text: "injected",
+        },
+        sender,
+      ),
     ).toEqual({ ok: false });
     expect(
       await handle(
-        { ...identity, kind: "record", captureId },
+        {
+          ...identity,
+          kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
+          captureId,
+        },
         { ...sender, url: "https://attacker.example" },
       ),
     ).toEqual({ ok: false });
@@ -147,6 +257,7 @@ describe("private browser message transport", () => {
         {
           ...identity,
           kind: "record",
+          tombstoneId: "1002@msgr.tombstone",
           captureId: "7ae904ed-13de-4e26-b18f-af0ee78b880e",
         },
         sender,

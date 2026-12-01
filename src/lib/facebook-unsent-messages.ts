@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  UNSENT_MEDIA_TOTAL_BYTES,
+  type UnsentMediaStorage,
+  decodeUnsentMedia,
+  encodeUnsentMedia,
+  unsentMediaInfoSchema,
+  unsentMediaSchema,
+} from "./facebook-unsent-media";
 
 export const UNSENT_MESSAGE_LIMIT = 200;
 export const UNSENT_MESSAGE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -17,7 +25,14 @@ const sameThread = (value: { threadJid: string; messageId: string }) =>
 
 export const unsentMessageRequestSchema = z
   .discriminatedUnion("kind", [
-    z.object({ ...identity, kind: z.literal("record"), text: textSchema }),
+    z.object({
+      ...identity,
+      kind: z.literal("record"),
+      tombstoneId: identity.messageId,
+      epoch: z.number().int().nonnegative().optional(),
+      text: textSchema.optional(),
+      media: unsentMediaSchema.optional(),
+    }),
     z.object({
       ...identity,
       kind: z.literal("revoke"),
@@ -28,6 +43,9 @@ export const unsentMessageRequestSchema = z
   .refine(
     (value) =>
       sameThread(value) &&
+      (value.kind !== "record" ||
+        ((value.text !== undefined || value.media !== undefined) &&
+          sameThread({ ...value, messageId: value.tombstoneId }))) &&
       (value.kind !== "revoke" ||
         sameThread({ ...value, messageId: value.originalMessageId })),
   );
@@ -40,6 +58,8 @@ export const unsentPageRequestSchema = z
         ...identity,
         kind: z.literal("record"),
         captureId: z.string().uuid(),
+        tombstoneId: identity.messageId,
+        mediaExpected: z.literal(true).optional(),
       })
       .strict(),
     z
@@ -60,6 +80,8 @@ export const unsentPageRequestSchema = z
   .refine(
     (value) =>
       sameThread(value) &&
+      (value.kind !== "record" ||
+        sameThread({ ...value, messageId: value.tombstoneId })) &&
       (value.kind !== "revoke" ||
         sameThread({ ...value, messageId: value.originalMessageId })),
   );
@@ -68,22 +90,26 @@ const savedMessageSchema = z
   .object({
     ...identity,
     text: textSchema.optional(),
-    tombstoneId: identity.messageId.optional(),
+    media: unsentMediaInfoSchema.optional(),
+    tombstoneId: identity.messageId,
     savedAt: z.number().int().nonnegative(),
     epoch: z.number().int().nonnegative().default(0),
   })
   .refine(
     (value) =>
       sameThread(value) &&
-      (value.text !== undefined || value.tombstoneId !== undefined) &&
-      (value.tombstoneId === undefined ||
-        sameThread({ ...value, messageId: value.tombstoneId })),
+      (value.text !== undefined || value.media !== undefined) &&
+      sameThread({ ...value, messageId: value.tombstoneId }),
   );
 
 export const unsentMessageResultSchema = z.object({
   ...identity,
   message: z
-    .object({ text: textSchema, savedAt: z.number().int().nonnegative() })
+    .object({
+      text: textSchema.optional(),
+      media: unsentMediaSchema.optional(),
+      savedAt: z.number().int().nonnegative(),
+    })
     .nullable(),
 });
 export const unsentMessageDeliverySchema = unsentMessageResultSchema.extend({
@@ -104,7 +130,7 @@ export const normalizeUnsentMessages = (
   epoch = 0,
 ) => {
   if (!Array.isArray(value)) return [];
-  return value
+  const messages = value
     .flatMap((item) => {
       const parsed = savedMessageSchema.safeParse(item);
       return parsed.success &&
@@ -116,6 +142,13 @@ export const normalizeUnsentMessages = (
     })
     .sort((a, b) => a.savedAt - b.savedAt)
     .slice(-UNSENT_MESSAGE_LIMIT);
+  let bytes = messages.reduce(
+    (sum, message) => sum + (message.media?.size ?? 0),
+    0,
+  );
+  while (bytes > UNSENT_MEDIA_TOTAL_BYTES && messages.length)
+    bytes -= messages.shift()?.media?.size ?? 0;
+  return messages;
 };
 
 export const updateUnsentMessages = (
@@ -125,28 +158,33 @@ export const updateUnsentMessages = (
   epoch = 0,
 ): SavedUnsentMessage[] => {
   const messages = normalizeUnsentMessages(value, now, epoch);
-  const messageId =
-    request.kind === "revoke" ? request.originalMessageId : request.messageId;
-  const index = messages.findIndex(
+  if (request.kind === "revoke") return messages;
+  const messageId = request.messageId;
+  const previous = messages.find(
     (message) =>
       message.accountId === request.accountId &&
       message.threadJid === request.threadJid &&
       message.messageId === messageId,
   );
-  const previous = messages[index];
-  const message: SavedUnsentMessage = previous ?? {
+  if (previous) {
+    if (request.media && !previous.media)
+      previous.media = unsentMediaInfoSchema.parse(request.media);
+    return normalizeUnsentMessages(messages, now, epoch);
+  }
+  const message: SavedUnsentMessage = {
     accountId: request.accountId,
     threadJid: request.threadJid,
     messageId,
+    tombstoneId: request.tombstoneId,
     savedAt: now,
     epoch,
   };
-  if (request.kind === "revoke") message.tombstoneId = request.messageId;
-  else if (message.tombstoneId === undefined || message.text === undefined) {
-    if (message.text !== request.text) message.savedAt = now;
+  if (request.text !== undefined) {
     message.text = request.text;
   }
-  if (index >= 0) messages.splice(index, 1);
+  if (request.media) {
+    message.media = unsentMediaInfoSchema.parse(request.media);
+  }
   return normalizeUnsentMessages([...messages, message], now, epoch);
 };
 
@@ -160,16 +198,54 @@ export const createUnsentMessageStore = (
     unsentMessageEpoch: number;
   }>,
   clock = Date.now,
+  mediaStorage?: UnsentMediaStorage,
 ) => {
   let pending: Promise<unknown> = Promise.resolve();
+  const mediaKey = (
+    message: Pick<SavedUnsentMessage, "accountId" | "threadJid" | "messageId">,
+    id: string,
+  ) =>
+    JSON.stringify([
+      message.accountId,
+      message.threadJid,
+      message.messageId,
+      id,
+    ]);
   const enqueue = <T>(action: () => Promise<T>): Promise<T> => {
     const result = pending.then(action);
     pending = result.catch(() => undefined);
     return result;
   };
+  const retainMedia = (messages: SavedUnsentMessage[]) =>
+    mediaStorage?.retain(
+      messages.flatMap((message) =>
+        message.media ? [mediaKey(message, message.media.id)] : [],
+      ),
+    );
   return {
-    clear: () => enqueue(() => storage.setValue([])),
-    hasThread: (identity: { accountId: string; threadJid: string }) =>
+    prune: () =>
+      enqueue(async () => {
+        const settings = await getSettings();
+        const messages = settings.keepUnsentMessages
+          ? normalizeUnsentMessages(
+              await storage.getValue(),
+              clock(),
+              settings.unsentMessageEpoch,
+            )
+          : [];
+        await storage.setValue(messages);
+        await retainMedia(messages);
+      }),
+    clear: () =>
+      enqueue(async () => {
+        await Promise.all([storage.setValue([]), retainMedia([])]);
+      }),
+    hasMessage: (identity: {
+      accountId: string;
+      threadJid: string;
+      messageId: string;
+      mediaExpected?: true;
+    }) =>
       enqueue(async () => {
         const settings = await getSettings();
         if (!settings.keepUnsentMessages) return false;
@@ -181,7 +257,9 @@ export const createUnsentMessageStore = (
           (message) =>
             message.accountId === identity.accountId &&
             message.threadJid === identity.threadJid &&
-            message.text !== undefined,
+            message.messageId === identity.messageId &&
+            (!identity.mediaExpected || message.media !== undefined) &&
+            (message.text !== undefined || message.media !== undefined),
         );
       }),
     handle: (input: unknown): Promise<UnsentMessageResponse> =>
@@ -190,7 +268,7 @@ export const createUnsentMessageStore = (
         if (!parsed.success) return { ok: false };
         const settings = await getSettings();
         if (!settings.keepUnsentMessages) {
-          await storage.setValue([]);
+          await Promise.all([storage.setValue([]), retainMedia([])]);
           return { ok: false };
         }
         const raw = await storage.getValue();
@@ -201,32 +279,68 @@ export const createUnsentMessageStore = (
           settings.unsentMessageEpoch,
         );
         const request = parsed.data;
+        if (request.kind === "revoke") return { ok: true, message: null };
+        if (
+          request.kind === "record" &&
+          (request.epoch ?? 0) !== settings.unsentMessageEpoch
+        )
+          return { ok: false };
         if (request.kind !== "lookup") {
-          await storage.setValue(
-            updateUnsentMessages(
-              messages,
-              request,
-              now,
-              settings.unsentMessageEpoch,
-            ),
+          if (request.kind === "record" && request.media) {
+            if (!mediaStorage) return { ok: false };
+            const alreadySaved = messages.some(
+              (message) =>
+                message.accountId === request.accountId &&
+                message.threadJid === request.threadJid &&
+                message.messageId === request.messageId &&
+                message.media,
+            );
+            if (!alreadySaved)
+              await mediaStorage.put(
+                mediaKey(request, request.media.id),
+                decodeUnsentMedia(request.media),
+              );
+          }
+          const updated = updateUnsentMessages(
+            messages,
+            request,
+            now,
+            settings.unsentMessageEpoch,
           );
+          try {
+            await storage.setValue(updated);
+          } catch (error) {
+            await retainMedia(messages);
+            throw error;
+          }
+          await retainMedia(updated);
           return { ok: true, message: null };
         }
         if (!Array.isArray(raw) || raw.length !== messages.length) {
           await storage.setValue(messages);
         }
+        await retainMedia(messages);
         const saved = messages.find(
           (message) =>
             message.accountId === request.accountId &&
             message.threadJid === request.threadJid &&
             message.tombstoneId === request.messageId,
         );
+        const blob =
+          saved?.media &&
+          (await mediaStorage?.get(mediaKey(saved, saved.media.id)));
         return {
           ok: true,
           message:
-            saved?.text === undefined
+            !saved || (saved.text === undefined && !blob)
               ? null
-              : { text: saved.text, savedAt: saved.savedAt },
+              : {
+                  ...(saved.text !== undefined ? { text: saved.text } : {}),
+                  ...(blob && saved.media
+                    ? { media: await encodeUnsentMedia(saved.media, blob) }
+                    : {}),
+                  savedAt: saved.savedAt,
+                },
         };
       }).catch(() => ({ ok: false as const })),
   };

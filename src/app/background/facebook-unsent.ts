@@ -3,23 +3,26 @@ import {
   unsentMessageRequestSchema,
   unsentPageRequestSchema,
 } from "~/lib/facebook-unsent-messages";
+import { createUnsentCaptureCoordinator } from "./facebook-unsent-coordinator";
 
-export const createFacebookUnsentHandler =
-  (
-    store: {
-      handle: (request: unknown) => Promise<UnsentMessageResponse>;
-      clear: () => Promise<void>;
-      hasThread: (identity: {
-        accountId: string;
-        threadJid: string;
-      }) => Promise<boolean>;
-    },
-    getSettings: () => Promise<{
-      keepUnsentMessages: boolean;
-      unsentMessageEpoch: number;
-    }>,
-  ) =>
-  async (
+export const createFacebookUnsentHandler = (
+  store: {
+    handle: (request: unknown) => Promise<UnsentMessageResponse>;
+    clear: () => Promise<void>;
+    hasMessage: (identity: {
+      accountId: string;
+      threadJid: string;
+      messageId: string;
+      mediaExpected?: true;
+    }) => Promise<boolean>;
+  },
+  getSettings: () => Promise<{
+    keepUnsentMessages: boolean;
+    unsentMessageEpoch: number;
+  }>,
+) => {
+  const coordinator = createUnsentCaptureCoordinator();
+  return async (
     data: unknown,
     sender: { url?: string; tab?: { id?: number }; frameId?: number },
   ) => {
@@ -48,59 +51,49 @@ export const createFacebookUnsentHandler =
       const target = { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] };
       const payload = request.data;
       if (payload.kind === "record") {
-        const result = await chrome.scripting.executeScript({
-          target,
-          world: "MAIN",
-          func: (captureId: string) =>
-            window.__kiriUnsentBridge?.takeCapture(captureId) ?? null,
-          args: [payload.captureId],
-        });
-        const captured = unsentMessageRequestSchema.safeParse(
-          result[0]?.result,
+        return coordinator.run(
+          JSON.stringify([
+            payload.accountId,
+            payload.threadJid,
+            payload.messageId,
+          ]),
+          async () => {
+            if (!(await isCurrent())) return { ok: false };
+            if (await store.hasMessage(payload)) return { ok: true };
+            const result = await chrome.scripting.executeScript({
+              target,
+              world: "MAIN",
+              func: async (captureId: string) =>
+                (await window.__kiriUnsentBridge?.takeCapture(captureId)) ??
+                null,
+              args: [payload.captureId],
+            });
+            const captured = unsentMessageRequestSchema.safeParse(
+              result[0]?.result,
+            );
+            if (
+              !captured.success ||
+              captured.data.kind !== "record" ||
+              captured.data.accountId !== payload.accountId ||
+              captured.data.threadJid !== payload.threadJid ||
+              captured.data.messageId !== payload.messageId ||
+              captured.data.tombstoneId !== payload.tombstoneId ||
+              (captured.data.epoch ?? 0) !== consent.unsentMessageEpoch ||
+              !(await isCurrent())
+            )
+              return { ok: false };
+            const saved = await store.handle(captured.data);
+            return {
+              ok:
+                saved.ok &&
+                (!payload.mediaExpected || captured.data.media !== undefined),
+            };
+          },
         );
-        if (
-          !captured.success ||
-          captured.data.kind !== "record" ||
-          captured.data.accountId !== payload.accountId ||
-          captured.data.threadJid !== payload.threadJid ||
-          captured.data.messageId !== payload.messageId ||
-          !(await isCurrent())
-        )
-          return { ok: false };
-        const saved = await store.handle(captured.data);
-        return { ok: saved.ok };
       }
-      let result = await store.handle(payload);
+      const result = await store.handle(payload);
       if (!result.ok) return { ok: false };
       if (payload.kind === "lookup") {
-        if (
-          !result.message &&
-          (await store.hasThread(payload)) &&
-          (await isCurrent())
-        ) {
-          const resolved = await chrome.scripting.executeScript({
-            target,
-            world: "MAIN",
-            func: async (value: unknown) =>
-              (await window.__kiriUnsentBridge?.resolveRevoke(value)) ?? null,
-            args: [payload],
-          });
-          const linked = unsentMessageRequestSchema.safeParse(
-            resolved[0]?.result,
-          );
-          if (
-            linked.success &&
-            linked.data.kind === "revoke" &&
-            linked.data.accountId === payload.accountId &&
-            linked.data.threadJid === payload.threadJid &&
-            linked.data.messageId === payload.messageId &&
-            (await isCurrent())
-          ) {
-            await store.handle(linked.data);
-            result = await store.handle(payload);
-            if (!result.ok) return { ok: false };
-          }
-        }
         if (!(await isCurrent())) return { ok: false };
         await chrome.scripting.executeScript({
           target,
@@ -116,3 +109,4 @@ export const createFacebookUnsentHandler =
       return { ok: false };
     }
   };
+};
