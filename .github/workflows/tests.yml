@@ -37,7 +37,7 @@ jobs:
         run: bun typecheck
 
       - name: Unit tests
-        run: bun test
+        run: bun run test
 
       - name: Chrome build
         run: bun run build:chrome

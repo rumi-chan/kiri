@@ -11,6 +11,7 @@ Kiri is a lightweight, open-source browser extension that adds missing features 
 * 👻 **Ghost Mode:** Read messages, hide your typing indicator, and watch stories anonymously. (Supports E2EE chats).
 * ⬇️ **Native Video Downloads:** Save high-quality MP4 videos directly from Facebook and Instagram feeds.
 * 🎨 **Custom Reactions:** React to Facebook Stories with any emoji you want.
+* 💬 **Keep Unsent Messages:** Optionally save Facebook E2EE text and available media when an incoming message is unsent, and show the saved copy inside its original bubble.
 
 ## 🛠️ Tech Stack
 
@@ -36,6 +37,16 @@ cd kiri
 ```bash
 bun install
 ```
+
+### Checks
+
+```bash
+bun run lint
+bun run typecheck
+bun run test
+```
+
+The test suite uses Vitest. Use `bun run test` to run the package script; `bun test` invokes Bun's built-in runner, which does not support all Vitest APIs used by these tests.
 
 ### Development
 
