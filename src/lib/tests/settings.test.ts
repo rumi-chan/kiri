@@ -9,6 +9,16 @@ import {
 } from "~/lib/settings";
 
 describe("settings", () => {
+  it("does not opt existing Facebook users into retaining messages", () => {
+    expect(
+      normalizeFacebookSettings({ showStoryReactions: true })
+        .keepUnsentMessages,
+    ).toBe(false);
+    expect(
+      normalizeFacebookSettings({ keepUnsentMessages: true })
+        .keepUnsentMessages,
+    ).toBe(true);
+  });
   it("fills missing facebook settings with defaults", () => {
     expect(normalizeFacebookSettings(null)).toEqual(DEFAULT_FACEBOOK_SETTINGS);
   });

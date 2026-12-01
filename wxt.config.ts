@@ -8,12 +8,15 @@ export default defineConfig({
     name: "__MSG_extensionName__",
     description: "__MSG_extensionDescription__",
     default_locale: "en",
-    permissions: ["storage", "downloads"],
+    permissions: ["storage", "downloads", "scripting"],
     host_permissions: [...FACEBOOK_MATCHES, ...INSTAGRAM_MATCHES],
   }),
   srcDir: "src",
   entrypointsDir: "app",
   outDir: "build",
+  zip: {
+    excludeSources: ["meta-bug-report-*.md"],
+  },
   modules: ["@wxt-dev/module-react", "@wxt-dev/auto-icons"],
   imports: false,
   vite: () =>

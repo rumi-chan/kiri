@@ -3,8 +3,10 @@ import {
   facebookDownloadVideoMessageSchema,
   facebookSetConfigMessageSchema,
   facebookStoryReactionSuccessMessageSchema,
+  facebookUnsentRequestMessageSchema,
 } from "~/app/content/bridge-contracts";
 import { FacebookBridgeEvent } from "~/app/content/bridge-events";
+import { getFacebookAccountId } from "~/lib/facebook-unsent-messages";
 import { sendMessage } from "~/lib/messaging";
 import {
   StorageKey,
@@ -70,6 +72,8 @@ const toFacebookPageConfig = (
     blockSeenStory: normalizedSettings.hideStoryViews,
     downloadVideos: normalizedSettings.downloadVideos,
     showStoryReactions: normalizedSettings.showStoryReactions,
+    keepUnsentMessages: normalizedSettings.keepUnsentMessages,
+    unsentMessageEpoch: normalizedSettings.unsentMessageEpoch,
   };
 };
 
@@ -106,20 +110,87 @@ const handleWindowMessage = (event: MessageEvent) => {
 };
 
 export const startFacebookIsolatedWorld = () => {
+  const documentAccountId = getFacebookAccountId(document.cookie);
+  let accountChanged = false;
   const facebookSettings = getStorage(StorageKey.FACEBOOK_SETTINGS);
-
-  void facebookSettings.getValue().then((settings) => {
+  let enabled = false;
+  let disposed = false;
+  let settingsEpoch = 0;
+  let reportedStorageFailure = false;
+  const updateSettings = (settings: Partial<FacebookSettings> | null) => {
+    settingsEpoch++;
+    enabled = normalizeFacebookSettings(settings).keepUnsentMessages;
+    if (!enabled) reportedStorageFailure = false;
     postFacebookConfig(settings);
-  });
+  };
+  const receive = (event: MessageEvent) => {
+    if (event.source !== window || event.origin !== window.location.origin)
+      return;
+    const parsed = facebookUnsentRequestMessageSchema.safeParse(event.data);
+    if (!parsed.success) {
+      handleWindowMessage(event);
+      return;
+    }
+    const request = parsed.data.payload;
+    const epoch = settingsEpoch;
+    const isCurrent = () => {
+      if (getFacebookAccountId(document.cookie) !== documentAccountId)
+        accountChanged = true;
+      return (
+        !disposed &&
+        enabled &&
+        !accountChanged &&
+        epoch === settingsEpoch &&
+        request.accountId === documentAccountId
+      );
+    };
+    if (!isCurrent()) return;
+    void sendMessage("facebook-unsent-message", request)
+      .then((response) => {
+        if (!isCurrent()) return;
+        if (!response.ok && !reportedStorageFailure) {
+          reportedStorageFailure = true;
+          showToast("Kiri: message history could not be saved on this device.");
+        }
+      })
+      .catch(() => {
+        if (isCurrent() && !reportedStorageFailure) {
+          reportedStorageFailure = true;
+          showToast("Kiri: message history could not be saved on this device.");
+        }
+      });
+  };
 
-  const unwatchSettings = facebookSettings.watch((settings) => {
-    postFacebookConfig(settings);
-  });
+  void facebookSettings
+    .getValue()
+    .then((settings) => {
+      if (!disposed && settingsEpoch === 0) updateSettings(settings);
+    })
+    .catch(() => {
+      if (!disposed && settingsEpoch === 0) updateSettings(null);
+    });
 
-  window.addEventListener("message", handleWindowMessage);
+  const unwatchSettings = facebookSettings.watch(updateSettings);
+  const unwatchMessages = getStorage(StorageKey.FACEBOOK_UNSENT_MESSAGES).watch(
+    () => {
+      const accountId = getFacebookAccountId(document.cookie);
+      if (!disposed && enabled && accountId)
+        window.postMessage(
+          {
+            type: FacebookBridgeEvent.UNSENT_CACHE_CHANGED,
+            payload: { accountId },
+          },
+          window.location.origin,
+        );
+    },
+  );
+
+  window.addEventListener("message", receive);
 
   return () => {
+    disposed = true;
     unwatchSettings();
-    window.removeEventListener("message", handleWindowMessage);
+    unwatchMessages();
+    window.removeEventListener("message", receive);
   };
 };

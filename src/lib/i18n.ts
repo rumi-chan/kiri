@@ -18,6 +18,9 @@ const messages = {
     customStoryReactions: "Custom Story Reactions",
     customStoryReactionsDescription: "Use custom emojis for story reactions.",
     miscellaneous: "Miscellaneous",
+    keepUnsentMessages: "Keep Unsent Messages",
+    keepUnsentMessagesDescription:
+      "View unsent messages for 7 days. Turning this off deletes local copies.",
     downloadVideos: "Video Downloader",
     downloadVideosDescription: "Add a quick download button to videos.",
   },
@@ -35,6 +38,9 @@ const messages = {
     customStoryReactions: "Thả cảm xúc tin tùy chỉnh",
     customStoryReactionsDescription: "Sử dụng emoji tùy chỉnh để thả tin.",
     miscellaneous: "Khác",
+    keepUnsentMessages: "Xem tin nhắn đã gỡ",
+    keepUnsentMessagesDescription:
+      "Xem lại tin nhắn đã gỡ trong 7 ngày. Tắt để xóa bản lưu trên máy.",
     downloadVideos: "Tải video",
     downloadVideosDescription: "Thêm nút tải xuống nhanh vào video.",
   },

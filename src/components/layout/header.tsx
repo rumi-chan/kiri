@@ -18,7 +18,7 @@ export const Header = () => {
   return (
     <header
       id="popup-header"
-      className="flex w-full items-center justify-between"
+      className="flex w-full shrink-0 items-center justify-between"
     >
       <h1 className="font-heading text-xl font-bold tracking-tight text-primary">
         Kiri

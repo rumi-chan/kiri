@@ -5,6 +5,7 @@ import {
   facebookDownloadVideoMessageSchema,
   facebookSetConfigMessageSchema,
   facebookStoryReactionSuccessMessageSchema,
+  facebookUnsentRequestMessageSchema,
   instagramDownloadVideoMessageSchema,
 } from "~/app/content/bridge-contracts";
 import {
@@ -13,6 +14,20 @@ import {
 } from "~/app/content/bridge-events";
 
 describe("bridge contracts", () => {
+  it("rejects malformed unsent-message bridge requests", () => {
+    expect(
+      facebookUnsentRequestMessageSchema.safeParse({
+        type: FacebookBridgeEvent.UNSENT_REQUEST,
+        payload: {
+          kind: "record",
+          accountId: "1001",
+          threadJid: "1002@msgr",
+          messageId: "other@msgr.message",
+          text: "hello",
+        },
+      }).success,
+    ).toBe(false);
+  });
   it("accepts valid download requests", () => {
     const parsed = downloadVideoRequestSchema.safeParse({
       url: "https://cdn.example.com/video/sample.mp4",

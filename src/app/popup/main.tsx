@@ -19,28 +19,34 @@ const Popup = () => {
   return (
     <Layout>
       <Tabs
+        className="min-h-0"
         value={platform}
         onValueChange={(value) => setPlatform(value as Platform)}
       >
         <PlatformTabs activePlatform={platform} />
-        <TabsContents>
-          <TabsContent value={Platform.FACEBOOK}>
-            {platform === Platform.FACEBOOK && (
-              <div className="flex flex-col gap-4">
-                <PrivacyControls />
-                <MiscControls />
-              </div>
-            )}
-          </TabsContent>
-          <TabsContent value={Platform.INSTAGRAM}>
-            {platform === Platform.INSTAGRAM && (
-              <div className="flex flex-col gap-4">
-                <PrivacyControls />
-                <MiscControls />
-              </div>
-            )}
-          </TabsContent>
-        </TabsContents>
+        <main
+          id="popup-settings"
+          className="min-h-0 overflow-y-auto overscroll-contain"
+        >
+          <TabsContents>
+            <TabsContent value={Platform.FACEBOOK}>
+              {platform === Platform.FACEBOOK && (
+                <div className="flex flex-col gap-3">
+                  <PrivacyControls />
+                  <MiscControls />
+                </div>
+              )}
+            </TabsContent>
+            <TabsContent value={Platform.INSTAGRAM}>
+              {platform === Platform.INSTAGRAM && (
+                <div className="flex flex-col gap-3">
+                  <PrivacyControls />
+                  <MiscControls />
+                </div>
+              )}
+            </TabsContent>
+          </TabsContents>
+        </main>
       </Tabs>
     </Layout>
   );

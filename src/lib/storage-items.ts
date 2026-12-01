@@ -1,3 +1,4 @@
+import type { SavedUnsentMessage } from "~/lib/facebook-unsent-messages";
 import { Language, Platform } from "~/types";
 import type { FacebookSettings, InstagramSettings } from "~/types";
 import { type WxtStorageItem, storage as browserStorage } from "#imports";
@@ -22,12 +23,16 @@ export const StorageKey = {
   LANGUAGE: "local:language",
   PLATFORM: "local:platform",
   FACEBOOK_SETTINGS: "local:facebook-settings",
+  FACEBOOK_UNSENT_MESSAGES: "local:facebook-unsent-messages",
   INSTAGRAM_SETTINGS: "local:instagram-settings",
 } as const;
 
 export type StorageKey = (typeof StorageKey)[keyof typeof StorageKey];
 
 const storage = {
+  [StorageKey.FACEBOOK_UNSENT_MESSAGES]: browserStorage.defineItem<
+    SavedUnsentMessage[]
+  >(StorageKey.FACEBOOK_UNSENT_MESSAGES, { fallback: [] }),
   [StorageKey.LANGUAGE]: browserStorage.defineItem<Language>(
     StorageKey.LANGUAGE,
     {
