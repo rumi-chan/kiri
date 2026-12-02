@@ -3,6 +3,7 @@ import {
   UNSENT_MESSAGE_LIMIT,
   type UnsentMessageRequest,
 } from "~/lib/facebook-unsent-messages";
+import type { UnsentMediaSource } from "./fb-unsent-media-read";
 import { getRequire, isFunction, isRecord } from "./hijack-core";
 
 type Context = { accountId: string; epoch: number };
@@ -12,7 +13,7 @@ export type UnsentDeleteCandidate = Context & {
   messageId: string;
   tombstoneId: string;
   text?: string;
-  media?: { hash: string; size?: number; name: string };
+  media?: UnsentMediaSource;
 };
 type Snapshot = Omit<UnsentDeleteCandidate, "tombstoneId">;
 

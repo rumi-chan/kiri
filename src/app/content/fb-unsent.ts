@@ -20,6 +20,10 @@ import {
   type UnsentDeleteCandidate,
   createUnsentDeleteCapture,
 } from "./fb-unsent-delete";
+import {
+  createUnsentLegacyCapture,
+  getLegacyMessageIdentity,
+} from "./fb-unsent-legacy";
 import { readUnsentDeletedMedia } from "./fb-unsent-media-read";
 import {
   type AnyFunction,
@@ -96,6 +100,7 @@ export const createFacebookUnsentHooks = (
       pruneCaptures();
       deleteCapture.clear();
     }
+    legacyCapture.refresh();
     pending.clear();
     notify(true);
   };
@@ -152,13 +157,15 @@ export const createFacebookUnsentHooks = (
       captureId,
     });
   };
-  const deleteCapture = createUnsentDeleteCapture(
-    () =>
-      documentAccountId && isCurrent(documentAccountId)
-        ? { accountId: documentAccountId, epoch: getEpoch() }
-        : null,
-    publishCapture,
-  );
+  const getContext = () =>
+    documentAccountId && isCurrent(documentAccountId)
+      ? { accountId: documentAccountId, epoch: getEpoch() }
+      : null;
+  const deleteCapture = createUnsentDeleteCapture(getContext, publishCapture);
+  const legacyCapture = createUnsentLegacyCapture(getContext, publishCapture);
+  try {
+    legacyCapture.attach(getRequire()?.("LSDatabaseSingleton"));
+  } catch {}
   const requestLookup = (identity: MessageIdentity) => {
     if (!isCurrent(identity.accountId)) return;
     const requestId = crypto.randomUUID();
@@ -506,6 +513,35 @@ export const createFacebookUnsentHooks = (
     });
   };
 
+  const RetainedLegacyLabel = ({
+    element,
+    identity,
+  }: {
+    element: { type: AnyFunction; props: Record<string, unknown> };
+    identity: MessageIdentity;
+  }) => {
+    const bubble = Reflect.apply(element.type, undefined, [element.props]);
+    const React = getReactModule();
+    const module = getRequire()?.("MWV2TombstonedMessage.react");
+    const bubbleType = isRecord(module) ? module.default : module;
+    if (
+      !React ||
+      !isRecord(bubble) ||
+      bubble.type !== bubbleType ||
+      !isRecord(bubble.props)
+    )
+      return bubble;
+    return React.createElement(
+      bubble.type,
+      { ...bubble.props, key: bubble.key },
+      React.createElement(RetainedText, {
+        ...identity,
+        label: bubble.props.children,
+        key: keyOf(identity),
+      }),
+    );
+  };
+
   const patches: Record<
     string,
     {
@@ -516,6 +552,56 @@ export const createFacebookUnsentHooks = (
       after?: (args: unknown[], result: unknown) => unknown;
     }
   > = {
+    "MWV2ChatUnsentMessage.react": {
+      method: "MWV2ChatUnsentMessage",
+      after: (args, result) => {
+        const props = args[0];
+        if (
+          !documentAccountId ||
+          !isCurrent(documentAccountId) ||
+          !isRecord(props) ||
+          props.isSecureMessage === true ||
+          props.outgoing === true ||
+          !isRecord(props.message) ||
+          props.message.isUnsent !== true
+        )
+          return result;
+        const identity = getLegacyMessageIdentity(
+          documentAccountId,
+          props.message,
+        );
+        const React = getReactModule();
+        if (
+          !identity ||
+          !React ||
+          typeof React.useEffect !== "function" ||
+          !isRecord(result) ||
+          !isRecord(result.props)
+        )
+          return result;
+        const children = Array.isArray(result.props.children)
+          ? result.props.children
+          : [result.props.children];
+        const element = children[0];
+        if (
+          !isRecord(element) ||
+          !isFunction(element.type) ||
+          !isRecord(element.props) ||
+          element.props.message !== props.message
+        )
+          return result;
+        return React.createElement(
+          result.type,
+          { ...result.props, key: result.key },
+          React.createElement(RetainedLegacyLabel, {
+            element,
+            identity,
+            key: element.key,
+          }),
+          ...children.slice(1),
+        );
+      },
+    },
     MAWBridgeBuildMsg: {
       method: "buildNewAndUpdatedMessageSharedParams",
       after: capture,
@@ -537,7 +623,20 @@ export const createFacebookUnsentHooks = (
     const name = defineArgs[0];
     const factory = defineArgs[2];
     const patch = typeof name === "string" ? patches[name] : undefined;
-    if (!patch || !isFunction(factory)) return;
+    if (!isFunction(factory)) return;
+    if (name === "LSDatabaseSingleton") {
+      defineArgs[2] = new Proxy(factory, {
+        apply(target, context, args) {
+          const result = Reflect.apply(target, context, args);
+          for (const candidate of args)
+            if (isRecord(candidate) && candidate.LSDatabaseSingleton)
+              legacyCapture.attach(candidate);
+          return result;
+        },
+      });
+      return;
+    }
+    if (!patch) return;
     defineArgs[2] = new Proxy(factory, {
       apply(target, context, args) {
         const result = Reflect.apply(target, context, args);

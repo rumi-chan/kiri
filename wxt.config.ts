@@ -15,7 +15,7 @@ export default defineConfig({
   entrypointsDir: "app",
   outDir: "build",
   zip: {
-    excludeSources: ["meta-bug-report-*.md"],
+    excludeSources: ["meta-bug-report-*.md", "messenger-unsend-*.md"],
   },
   modules: ["@wxt-dev/module-react", "@wxt-dev/auto-icons"],
   imports: false,

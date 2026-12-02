@@ -11,7 +11,9 @@ Kiri is a lightweight, open-source browser extension that adds missing features 
 * 👻 **Ghost Mode:** Read messages, hide your typing indicator, and watch stories anonymously. (Supports E2EE chats).
 * ⬇️ **Native Video Downloads:** Save high-quality MP4 videos directly from Facebook and Instagram feeds.
 * 🎨 **Custom Reactions:** React to Facebook Stories with any emoji you want.
-* 💬 **Keep Unsent Messages:** Optionally save Facebook E2EE text and available media when an incoming message is unsent, and show the saved copy inside its original bubble.
+* 💬 **Keep Unsent Messages:** Save received text and available media when a message is unsent, and show the copy inside its original bubble. Supports E2EE chats and regular Messenger group chats.
+
+Enable this feature before a message is unsent and reload existing Facebook tabs. Copies stay on your device for up to 7 days, with a limit of 200 messages, 25 MiB per attachment and 100 MiB of media in total. Turning the feature off deletes saved copies. Regular-chat media can be saved when Messenger supplies the deleted attachment's metadata and its direct Facebook media URL remains accessible; unavailable or redirected URLs are skipped. One attachment per message is retained. Messages already gone before the client observes their removal cannot be recovered.
 
 ## 🛠️ Tech Stack
 

@@ -142,6 +142,112 @@ describe("Facebook unsent hooks", () => {
     };
   };
 
+  it("renders a regular group tombstone inline without depending on secure-thread IDs", () => {
+    modules.I64 = { to_string: String };
+    const Bubble = ({
+      children,
+    }: { children?: React.ReactNode; isOutgoing?: boolean }) =>
+      React.createElement("div", { "data-native-bubble": "" }, children);
+    modules["MWV2TombstonedMessage.react"] = { default: Bubble };
+    const Incoming = (_props: { message: unknown }) => {
+      const [label] = React.useState("Test User deleted a message");
+      return React.createElement(
+        Bubble,
+        { isOutgoing: false },
+        React.createElement("em", null, label),
+      );
+    };
+    const message = {
+      threadKey: "9001",
+      messageId: "mid.original",
+      isUnsent: true,
+    };
+    const original = React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(Incoming, {
+        message,
+        key: "incoming",
+      }),
+      React.createElement(
+        "span",
+        { "data-native-action": "", key: "action" },
+        "Details",
+      ),
+    );
+    const component = install(
+      "MWV2ChatUnsentMessage.react",
+      "MWV2ChatUnsentMessage",
+      () => original,
+    );
+    const identity = {
+      accountId: "1001",
+      threadJid: "ls:9001",
+      messageId: "ls:9001.mid.original",
+    };
+    hooks.requestLookup(identity);
+    const request = messages.at(-1)?.payload as { requestId: string };
+    hooks.deliver({
+      ...identity,
+      requestId: request.requestId,
+      message: { text: "<saved group text>", savedAt: Date.now() },
+    });
+    const props = {
+      isSecureMessage: false,
+      outgoing: false,
+      message,
+    };
+    const html = renderToStaticMarkup(component(props) as React.ReactElement);
+    expect(html).toContain("<em>Test User deleted a message</em>: <span");
+    expect(html).toContain("&lt;saved group text&gt;");
+    expect(html.indexOf("&lt;saved group text&gt;")).toBeLessThan(
+      html.indexOf("</div>"),
+    );
+    expect(html.indexOf("data-native-action")).toBeGreaterThan(
+      html.indexOf("</div>"),
+    );
+    expect(component({ ...props, outgoing: true })).toBe(original);
+    expect(component({ ...props, isSecureMessage: true })).toBe(original);
+  });
+
+  it("attaches LightSpeed subscriptions when its singleton module is defined later", async () => {
+    const subscribe = vi.fn(() => () => {});
+    const db = {
+      tables: { messages: { subscribe }, attachments: { subscribe } },
+      subscribeToCommit: subscribe,
+    };
+    const exported = {};
+    const define: unknown[] = [
+      "LSDatabaseSingleton",
+      [],
+      (
+        _a: unknown,
+        _b: unknown,
+        _c: unknown,
+        _d: unknown,
+        _e: unknown,
+        _f: unknown,
+        target: Record<string, unknown>,
+      ) => {
+        target.LSDatabaseSingleton = Promise.resolve(db);
+      },
+    ];
+    hooks.patchModules(define);
+    (define[2] as (...args: unknown[]) => void)(
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      exported,
+    );
+    await Promise.resolve();
+    expect(subscribe).toHaveBeenCalledTimes(3);
+    enabled = false;
+    hooks.refresh();
+  });
+
   it.each(["Text", "Image", "Video", "Ptt", "DocumentFile"])(
     "does no copying on normal %s receipt",
     (type_) => {
@@ -309,7 +415,7 @@ describe("Facebook unsent hooks", () => {
     const component = install(
       "useMAWUnsendContentInSecureThread",
       "default",
-      () => React.createElement("em", null, "Tây deleted a message"),
+      () => React.createElement("em", null, "Test User deleted a message"),
     );
     const payload = {
       accountId: "1001",
@@ -337,7 +443,7 @@ describe("Facebook unsent hooks", () => {
     const request = messages.at(-1)?.payload as { requestId: string };
     hooks.deliver({ ...payload, requestId: request.requestId });
     const html = renderToStaticMarkup(component(props) as React.ReactElement);
-    expect(html).toContain("<em>Tây deleted a message</em>: <span");
+    expect(html).toContain("<em>Test User deleted a message</em>: <span");
     expect(html).toContain('data-kiri-unsent-message=""');
     expect(html).toContain("font-style:normal");
     expect(html).not.toContain("<blockquote");
@@ -347,7 +453,7 @@ describe("Facebook unsent hooks", () => {
     const missing = messages.at(-1)?.payload as { requestId: string };
     hooks.deliver({ ...payload, message: null, requestId: missing.requestId });
     expect(renderToStaticMarkup(component(props) as React.ReactElement)).toBe(
-      "<em>Tây deleted a message</em>",
+      "<em>Test User deleted a message</em>",
     );
     cookie = "c_user=1003";
     expect(
