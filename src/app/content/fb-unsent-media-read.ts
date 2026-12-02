@@ -120,12 +120,31 @@ export const readUnsentDeletedMedia = async (
       }
       if (!isCurrent()) return;
       if (value instanceof Blob && value.size > UNSENT_MEDIA_MAX_BYTES) return;
+      // CDN renditions can differ from the original upload's size.
+      let sizeMatches =
+        "urls" in media ||
+        !media.size ||
+        (value instanceof Blob && value.size === media.size);
       if (
+        !sizeMatches &&
         value instanceof Blob &&
         value.size > 0 &&
-        // CDN renditions can differ from the original upload's size.
-        ("urls" in media || !media.size || value.size === media.size)
+        "hash" in media &&
+        /^[A-Za-z0-9_-]{43}$/.test(media.hash)
       ) {
+        // Mobile metadata may describe a different size than the hashed payload.
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          await value.arrayBuffer(),
+        );
+        const hash = btoa(String.fromCharCode(...new Uint8Array(digest)))
+          .replace(/=/g, "")
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_");
+        sizeMatches = hash === media.hash;
+      }
+      if (!isCurrent()) return;
+      if (value instanceof Blob && value.size > 0 && sizeMatches) {
         const mime =
           value.type.split(";")[0]?.trim() || "application/octet-stream";
         const blob =

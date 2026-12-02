@@ -15,6 +15,8 @@ Kiri is a lightweight, open-source browser extension that adds missing features 
 
 Enable this feature before a message is unsent and reload existing Facebook tabs. Copies stay on your device for up to 7 days, with a limit of 200 messages, 25 MiB per attachment and 100 MiB of media in total. Turning the feature off deletes saved copies. Regular-chat media can be saved when Messenger supplies the deleted attachment's metadata and its direct Facebook media URL remains accessible; unavailable or redirected URLs are skipped. One attachment per message is retained. Messages already gone before the client observes their removal cannot be recovered.
 
+E2EE media with inconsistent size metadata is retained only when its bytes match the attachment's SHA-256 hash.
+
 ## 🛠️ Tech Stack
 
 * **Framework:** [WXT](https://wxt.dev/)
